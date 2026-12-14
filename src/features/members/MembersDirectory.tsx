@@ -1,13 +1,25 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CopyEmailsButton } from './CopyEmailsButton'
 import { EventCountFilterChips } from './EventCountFilterChips'
+import { ExportToSheetButton } from './ExportToSheetButton'
 import { MemberDetail } from './MemberDetail'
 import { MembersFilterBar } from './MembersFilterBar'
 import { MembersSummary } from './MembersSummary'
 import { MembersTable } from './MembersTable'
 import type { Member } from './member'
-import { filterMembers, type MemberStatusFilter } from './memberFilters'
+import {
+  doesMemberMatchGender,
+  filterMembers,
+  MEMBER_GENDER_FILTERS,
+  type MemberGenderFilter,
+  type MemberStatusFilter,
+} from './memberFilters'
 import { buildMemberEmailList } from './memberEmailList'
+import { buildMemberExportRows, describeMemberExportTitle } from './memberExport'
+import { sortMembers, type MemberSort } from './memberSort'
+import { SegmentedFilter, type SegmentedOption } from './SegmentedFilter'
+import type { MemberJoinDatesState } from './useMemberJoinDates'
+import type { CreatedSpreadsheet } from '../../sheets/sheetsClient'
 import { useDebouncedValue } from './useDebouncedValue'
 import {
   countEventsByMember,
@@ -32,7 +44,26 @@ type MembersDirectoryProps = {
      is a read per response sheet, and the directory is useful without it. */
   eventHistory: CommunityEventHistoryResource
   initialEventCountFilter?: EventCountFilter
+  /* When each member joined, for sorting by it and for the export. */
+  joinDates: MemberJoinDatesState
+  onExportToSheet: (options: {
+    title: string
+    rows: readonly (readonly string[])[]
+  }) => Promise<CreatedSpreadsheet>
 }
+
+const GENDER_OPTION_LABELS: Readonly<Record<MemberGenderFilter, { label: string; spoken: string }>> = {
+  any: { label: 'All', spoken: 'All genders' },
+  F: { label: 'Women', spoken: 'Women' },
+  M: { label: 'Men', spoken: 'Men' },
+  unknown: { label: 'Not set', spoken: 'Gender not recorded' },
+}
+
+const SORT_OPTIONS: readonly SegmentedOption<MemberSort>[] = [
+  { value: 'name', label: 'Name', spokenLabel: 'Name, A to Z' },
+  { value: 'newest', label: 'Newest', spokenLabel: 'Newest members first' },
+  { value: 'oldest', label: 'Oldest', spokenLabel: 'Longest-standing members first' },
+]
 
 const TRY_AGAIN_CLASSES = `${SECONDARY_BUTTON_CLASSES} ${COMPACT_BUTTON_SIZE_CLASSES} min-h-11 self-start`
 
@@ -44,9 +75,13 @@ export const MembersDirectory = ({
   renderEventHistory,
   eventHistory,
   initialEventCountFilter = 'any',
+  joinDates,
+  onExportToSheet,
 }: MembersDirectoryProps) => {
   const [searchText, setSearchText] = useState('')
   const [statusFilter, setStatusFilter] = useState<MemberStatusFilter>('Active')
+  const [genderFilter, setGenderFilter] = useState<MemberGenderFilter>('any')
+  const [sort, setSort] = useState<MemberSort>('name')
   const [eventCountFilter, setEventCountFilter] = useState<EventCountFilter>(initialEventCountFilter)
   const [openRowNumber, setOpenRowNumber] = useState<number | undefined>(undefined)
   const [rowNumberToFocus, setRowNumberToFocus] = useState<number | undefined>(undefined)
@@ -69,9 +104,33 @@ export const MembersDirectory = ({
     [historyState, members],
   )
 
-  const searchedMembers = useMemo(
+  /* Gender narrows after status and search, and its cells count what each
+     answer would leave, so choosing one never comes as a surprise. */
+  const membersBeforeGender = useMemo(
     () => filterMembers({ members, searchText: settledSearchText, statusFilter }),
     [members, settledSearchText, statusFilter],
+  )
+
+  const genderOptions = useMemo(
+    (): readonly SegmentedOption<MemberGenderFilter>[] =>
+      MEMBER_GENDER_FILTERS.map((filter) => ({
+        value: filter,
+        label: GENDER_OPTION_LABELS[filter].label,
+        spokenLabel: GENDER_OPTION_LABELS[filter].spoken,
+        count:
+          filter === 'any'
+            ? undefined
+            : membersBeforeGender.filter((member) =>
+                doesMemberMatchGender({ member, genderFilter: filter }),
+              ).length,
+      })),
+    [membersBeforeGender],
+  )
+
+  const searchedMembers = useMemo(
+    () =>
+      membersBeforeGender.filter((member) => doesMemberMatchGender({ member, genderFilter })),
+    [genderFilter, membersBeforeGender],
   )
 
   /* Until every event has been read there is no honest answer to "who has
@@ -107,7 +166,37 @@ export const MembersDirectory = ({
     [eventCounts, searchedMembers],
   )
 
-  const emailList = useMemo(() => buildMemberEmailList(visibleMembers), [visibleMembers])
+  const readyJoinDates = joinDates.status === 'ready' ? joinDates.joinDates : undefined
+  const isSortedByJoining = sort !== 'name'
+
+  const sortedMembers = useMemo(
+    () => sortMembers({ members: visibleMembers, sort, joinDates: readyJoinDates }),
+    [readyJoinDates, sort, visibleMembers],
+  )
+
+  const emailList = useMemo(() => buildMemberEmailList(sortedMembers), [sortedMembers])
+
+  /* Waits for the join dates while they are on their way, so the Joined
+     column is not blank for a reason nobody can see; if they cannot be read,
+     the export goes ahead without them. */
+  const exportToSheet =
+    joinDates.status === 'loading'
+      ? undefined
+      : async () => {
+          const title = describeMemberExportTitle({
+            statusFilter,
+            genderFilter,
+            eventCountFilter,
+            searchText: settledSearchText,
+            sort,
+            exportedOn: new Date(),
+          })
+          const created = await onExportToSheet({
+            title,
+            rows: buildMemberExportRows({ members: sortedMembers, joinDates: readyJoinDates }),
+          })
+          return { title, created }
+        }
 
   const { request: requestEventHistory } = eventHistory
   /* Arriving already filtered, from the Overview, needs the events read just as
@@ -168,11 +257,33 @@ export const MembersDirectory = ({
             searchText={searchText}
             statusFilter={statusFilter}
           />
+          <SegmentedFilter
+            label="Gender"
+            onSelect={setGenderFilter}
+            options={genderOptions}
+            selected={genderFilter}
+          />
           <EventCountFilterChips
             counts={chipCounts}
             filter={eventCountFilter}
             onFilterChange={chooseEventCountFilter}
           />
+          <SegmentedFilter
+            label="Sort by"
+            onSelect={setSort}
+            options={SORT_OPTIONS}
+            selected={sort}
+          />
+          {isSortedByJoining && joinDates.status === 'loading' && (
+            <p className={`${NOTICE_CLASSES} text-ink-muted`} role="status">
+              Reading when everybody joined from the Leads tab&hellip;
+            </p>
+          )}
+          {isSortedByJoining && joinDates.status === 'failed' && (
+            <p className={`${NOTICE_CLASSES} text-warning-ink`}>
+              {joinDates.message} The list stays in name order.
+            </p>
+          )}
           {eventCountFilter !== 'any' && historyState.status === 'failed' && (
             <div className={`${NOTICE_CLASSES} flex flex-col gap-2 text-warning-ink`}>
               <p>{historyState.message}</p>
@@ -203,8 +314,10 @@ export const MembersDirectory = ({
                 Showing {visibleMembers.length} of {members.length}
               </p>
               <CopyEmailsButton list={emailList} />
+              <ExportToSheetButton memberCount={sortedMembers.length} onExport={exportToSheet} />
               <MembersTable
-                members={visibleMembers}
+                joinDates={isSortedByJoining ? readyJoinDates : undefined}
+                members={sortedMembers}
                 onFocusRestored={forgetFocusRequest}
                 onOpenMember={openDetail}
                 rowNumberToFocus={rowNumberToFocus}

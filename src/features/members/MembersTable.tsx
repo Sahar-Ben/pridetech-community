@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { MemberRow } from './MemberRow'
 import { MEMBER_COLUMN_CLASSES } from './memberColumns'
 import type { Member } from './member'
+import { describeJoined } from './memberJoinedText'
 import { WORK_PANEL_CLASSES } from '../../theme/surfaces'
 
 const HEADER_CELL_CLASSES =
@@ -22,6 +23,9 @@ const WRAPPER_CLASSES = WORK_PANEL_CLASSES
 
 type MembersTableProps = {
   members: readonly Member[]
+  /* Given only while the list is sorted by when people joined, so each row
+     says the date it was put in order by. */
+  joinDates?: ReadonlyMap<number, Date>
   rowNumberToFocus: number | undefined
   onOpenMember: (member: Member) => void
   onFocusRestored: () => void
@@ -29,6 +33,7 @@ type MembersTableProps = {
 
 const MembersTableView = ({
   members,
+  joinDates,
   rowNumberToFocus,
   onOpenMember,
   onFocusRestored,
@@ -67,6 +72,9 @@ const MembersTableView = ({
         {members.map((member) => (
           <MemberRow
             isFocusRequested={member.rowNumber === rowNumberToFocus}
+            joinedLabel={
+              joinDates === undefined ? undefined : describeJoined(joinDates.get(member.rowNumber))
+            }
             key={member.rowNumber}
             member={member}
             onFocusRestored={onFocusRestored}

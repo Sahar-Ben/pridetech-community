@@ -35,6 +35,7 @@ const SECONDARY_CELL_CLASSES = `${CELL_CLASSES} truncate`
 
 type MemberRowProps = {
   member: Member
+  joinedLabel?: string
   isFocusRequested: boolean
   onOpen: (member: Member) => void
   onFocusRestored: () => void
@@ -42,6 +43,7 @@ type MemberRowProps = {
 
 const MemberRowView = ({
   member,
+  joinedLabel,
   isFocusRequested,
   onOpen,
   onFocusRestored,
@@ -84,6 +86,9 @@ const MemberRowView = ({
               <span aria-hidden="true" className="line-clamp-1 text-xs text-ink-faint sm:hidden">
                 {member.company}
               </span>
+            )}
+            {joinedLabel !== undefined && (
+              <span className="text-xs font-medium text-ink-muted">{joinedLabel}</span>
             )}
           </div>
         </div>

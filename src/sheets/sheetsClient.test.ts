@@ -421,3 +421,86 @@ describe('createSheetsClient, when Google says to slow down', () => {
     expect(sleep).not.toHaveBeenCalled()
   })
 })
+
+describe('createSheetsClient, creating a spreadsheet', () => {
+  it('should make and fill the new spreadsheet in one request, every cell as typed', async () => {
+    const fetchSpy = okFetch({
+      spreadsheetId: 'new-1',
+      spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/new-1/edit',
+    })
+    const client = createSheetsClient({
+      spreadsheetId: 'dashboard',
+      getAccessToken: () => 'token-1',
+      fetchImpl: fetchSpy,
+    })
+
+    const created = await client.createSpreadsheet({
+      title: 'PrideTech members',
+      sheetTitle: 'Members',
+      rows: [
+        ['Name', 'Phone'],
+        ['Dana Maman', '0501234567'],
+        ['Noa Feldman', ''],
+      ],
+    })
+
+    expect(created).toEqual({
+      spreadsheetId: 'new-1',
+      url: 'https://docs.google.com/spreadsheets/d/new-1/edit',
+    })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    const { url, init: requestInit, headers } = firstCallOf(fetchSpy)
+    expect(url).toBe('https://sheets.googleapis.com/v4/spreadsheets')
+    expect(requestInit?.method).toBe('POST')
+    expect(headers.Authorization).toBe('Bearer token-1')
+    expect(JSON.parse(String(requestInit?.body))).toEqual({
+      properties: { title: 'PrideTech members' },
+      sheets: [
+        {
+          properties: { title: 'Members', gridProperties: { frozenRowCount: 1 } },
+          data: [
+            {
+              startRow: 0,
+              startColumn: 0,
+              rowData: [
+                {
+                  values: [
+                    {
+                      userEnteredValue: { stringValue: 'Name' },
+                      userEnteredFormat: { textFormat: { bold: true } },
+                    },
+                    {
+                      userEnteredValue: { stringValue: 'Phone' },
+                      userEnteredFormat: { textFormat: { bold: true } },
+                    },
+                  ],
+                },
+                {
+                  values: [
+                    { userEnteredValue: { stringValue: 'Dana Maman' } },
+                    { userEnteredValue: { stringValue: '0501234567' } },
+                  ],
+                },
+                { values: [{ userEnteredValue: { stringValue: 'Noa Feldman' } }, {}] },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+  })
+
+  it('should say what it was making when Google refuses', async () => {
+    const client = createSheetsClient({
+      spreadsheetId: 's',
+      getAccessToken: () => 't',
+      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({ body: { error: { message: 'Quota exceeded' } }, status: 403 }),
+      ),
+    })
+
+    await expect(
+      client.createSpreadsheet({ title: 'PrideTech members', sheetTitle: 'Members', rows: [] }),
+    ).rejects.toThrow(/PrideTech members.*403.*Quota exceeded/)
+  })
+})

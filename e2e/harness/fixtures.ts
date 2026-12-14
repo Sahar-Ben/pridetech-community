@@ -8,6 +8,7 @@ import {
 } from '../../src/features/events/eventRegistryTabs'
 import { GROW_HEBREW_TYPE, GROW_RECRUITING, GROW_SEEKING } from './attendeeTypeCases'
 import { FUTURE_EVENT_NAME } from './firstEventCases'
+import { NEWEST_MEMBER_NAME } from './memberSortCases'
 import { LINKEDIN_CASES } from './linkedInCases'
 import {
   LINKABLE_MEMBER_MAIL,
@@ -169,6 +170,7 @@ const memberRow = (cells: {
   city?: string
   linkedIn?: string
   status?: string
+  approvedAt?: string
 }): string[] => [
   cells.name,
   cells.company ?? 'Meadowlark Labs',
@@ -185,7 +187,7 @@ const memberRow = (cells: {
   '',
   cells.status ?? 'Active',
   cells.status === 'Ex-member' ? 'Moved abroad' : '',
-  '2024-01-01',
+  cells.approvedAt ?? '2024-01-01',
   '',
   '',
 ]
@@ -210,6 +212,8 @@ const MEMBERS: readonly string[][] = [
   /* A member who also applied, so the queue has someone to leave out. */
   memberRow({ name: 'Twice Applied Member', mail: 'lead5@example.com' }),
   memberRow({ name: LINKABLE_MEMBER_NAME, mail: LINKABLE_MEMBER_MAIL }),
+  /* The newest member, so sorting by date joined has somebody to put first. */
+  memberRow({ name: NEWEST_MEMBER_NAME, gender: 'F', approvedAt: '2026-11-30' }),
   ...Array.from({ length: 80 }, (_unused, index) =>
     memberRow({ name: nameAt(index), gender: index % 5 === 0 ? 'F' : index % 13 === 0 ? '' : 'M' }),
   ),

@@ -6,10 +6,66 @@ import {
 } from '../eventHistory/useCommunityEventHistory'
 import type { EventCountFilter } from '../eventHistory/memberEventCounts'
 import type { ResponseSheetAccess } from '../events/responseSheetAccess'
-import { useMemberSave } from './useMemberSave'
+import type { Member } from './member'
+import { useMemberJoinDates } from './useMemberJoinDates'
+import { useMemberSave, type SaveMember } from './useMemberSave'
 import { useMembers } from './useMembers'
 import { SectionErrorNotice } from '../../app/SectionErrorNotice'
 import type { SheetsClient } from '../../sheets/sheetsClient'
+import { isExpiredSessionError } from '../../sheets/sheetsRequestError'
+
+const EXPORT_SHEET_TITLE = 'Members'
+
+/* Rendered once the Members tab has been read, so the join dates can be
+   worked out against the members it holds. */
+const LoadedMembersDirectory = ({
+  members,
+  sheetsClient,
+  onSessionExpired,
+  onSaveMember,
+  eventHistory,
+  initialEventCountFilter,
+}: {
+  members: readonly Member[]
+  sheetsClient: SheetsClient
+  onSessionExpired: () => void
+  onSaveMember: SaveMember
+  eventHistory: CommunityEventHistoryResource
+  initialEventCountFilter: EventCountFilter | undefined
+}) => {
+  const joinDates = useMemberJoinDates({ sheetsClient, members, onSessionExpired })
+
+  const exportToSheet = async ({
+    title,
+    rows,
+  }: {
+    title: string
+    rows: readonly (readonly string[])[]
+  }) => {
+    try {
+      return await sheetsClient.createSpreadsheet({ title, sheetTitle: EXPORT_SHEET_TITLE, rows })
+    } catch (error: unknown) {
+      if (isExpiredSessionError(error)) {
+        onSessionExpired()
+      }
+      throw error
+    }
+  }
+
+  return (
+    <MembersDirectory
+      eventHistory={eventHistory}
+      initialEventCountFilter={initialEventCountFilter}
+      joinDates={joinDates}
+      members={members}
+      onExportToSheet={exportToSheet}
+      onSaveMember={onSaveMember}
+      renderEventHistory={(member) => (
+        <MemberEventHistoryPanel members={members} member={member} resource={eventHistory} />
+      )}
+    />
+  )
+}
 
 type MembersSectionProps = {
   sheetsClient: SheetsClient
@@ -60,14 +116,13 @@ export const MembersSection = ({
   }
 
   return (
-    <MembersDirectory
+    <LoadedMembersDirectory
       eventHistory={eventHistory}
       initialEventCountFilter={initialEventCountFilter}
       members={state.members}
       onSaveMember={saveMember}
-      renderEventHistory={(member) => (
-        <MemberEventHistoryPanel members={state.members} member={member} resource={eventHistory} />
-      )}
+      onSessionExpired={onSessionExpired}
+      sheetsClient={sheetsClient}
     />
   )
 }

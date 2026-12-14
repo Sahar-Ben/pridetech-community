@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { createFakeSheet, type FakeSheet } from '../../testing/fakeSheet'
-import { MEMBERS_HEADER_ROW } from '../../testing/sheetsClientFactory'
+import { LEADS_HEADER_ROW, leadRow, MEMBERS_HEADER_ROW } from '../../testing/sheetsClientFactory'
 import { MembersSection } from './MembersSection'
 import { SheetsRequestError } from '../../sheets/sheetsRequestError'
 import type { SheetsClient } from '../../sheets/sheetsClient'
@@ -416,3 +416,85 @@ describe('MembersSection event history', () => {
     expect(access.readRows).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('MembersSection, dating members and exporting them', () => {
+  /* Tomer applied in 2024 and Dana twice, first in March 2025; neither has an
+     Approved at, so each is dated from their earliest application. */
+  const withoutApprovedAt = (row: readonly string[]): string[] =>
+    row.map((cell, index) => (MEMBERS_HEADER_ROW[index] === 'Approved at' ? '' : cell))
+
+  const sheetWithApplications = (): FakeSheet =>
+    createFakeSheet({
+      tabs: {
+        Members: [MEMBERS_HEADER_ROW, withoutApprovedAt(DANA), withoutApprovedAt(TOMER)],
+        Leads: [
+          LEADS_HEADER_ROW,
+          leadRow({ name: 'Dana Sorkin', email: 'dana@example.com', timestamp: '6/1/2025 10:00:00' }),
+          leadRow({ name: 'Tomer Reznik', email: 'tomer@example.com', timestamp: '1/15/2024 09:00:00' }),
+          leadRow({ name: 'Dana Sorkin', email: 'Dana@Example.com ', timestamp: '3/8/2025 14:25:20' }),
+        ],
+      },
+    })
+
+  it('should date each member from their earliest application and sort by it', async () => {
+    const sheet = sheetWithApplications()
+    renderSection({ sheetsClient: sheet.client })
+    await waitForNames(['Dana Sorkin', 'Tomer Reznik'])
+
+    await userEvent.click(
+      within(screen.getByRole('group', { name: 'Sort by' })).getByRole('button', {
+        name: 'Longest-standing members first',
+      }),
+    )
+
+    await waitForNames(['Tomer Reznik', 'Dana Sorkin'])
+    expect(screen.getByText('Joined 8 Mar 2025')).toBeInTheDocument()
+    expect(screen.getByText('Joined 15 Jan 2024')).toBeInTheDocument()
+  })
+
+  it('should export the members on screen to a new spreadsheet, leaving the Dashboard as it was', async () => {
+    const sheet = sheetWithApplications()
+    renderSection({ sheetsClient: sheet.client })
+    await waitForNames(['Dana Sorkin', 'Tomer Reznik'])
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Export 2 members to Google Sheets' }),
+    )
+
+    expect(await screen.findByRole('link', { name: /^PrideTech members · Active/ })).toHaveAttribute(
+      'href',
+      'https://docs.google.com/spreadsheets/d/created-1/edit',
+    )
+    expect(sheet.createdSpreadsheets).toHaveLength(1)
+    expect(sheet.createdSpreadsheets[0]?.sheetTitle).toBe('Members')
+    expect(sheet.createdSpreadsheets[0]?.rows.slice(1).map((row) => [row[0], row[3], row[14]])).toEqual([
+      ['Dana Sorkin', '0501234567', '2025-03-08'],
+      ['Tomer Reznik', '', '2024-01-15'],
+    ])
+    expect(sheet.writes).toEqual([])
+  })
+
+  it('should send the organiser to sign in again when the session expired mid-export', async () => {
+    const sheet = sheetWithApplications()
+    const onSessionExpired = vi.fn()
+    renderSection({
+      sheetsClient: {
+        ...sheet.client,
+        createSpreadsheet: vi
+          .fn()
+          .mockRejectedValue(new SheetsRequestError({ range: 'x', status: 401, detail: 'expired' })),
+      },
+      onSessionExpired,
+    })
+    await waitForNames(['Dana Sorkin', 'Tomer Reznik'])
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Export 2 members to Google Sheets' }),
+    )
+
+    await waitFor(() => {
+      expect(onSessionExpired).toHaveBeenCalled()
+    })
+  })
+})
+

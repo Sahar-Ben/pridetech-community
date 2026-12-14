@@ -28,6 +28,29 @@ export const doesMemberMatchSearch = ({
   return SEARCHED_FIELDS.some((field) => doesFieldContain({ field: member[field], searchTerm }))
 }
 
+/* Gender as the Members tab records it: F, M, or nothing. A cell holding
+   anything else is read as nothing (parseMembers.ts), so "Not recorded" is
+   every member the other two leave out. */
+export const MEMBER_GENDER_FILTERS = ['any', 'F', 'M', 'unknown'] as const
+
+export type MemberGenderFilter = (typeof MEMBER_GENDER_FILTERS)[number]
+
+export const doesMemberMatchGender = ({
+  member,
+  genderFilter,
+}: {
+  member: Member
+  genderFilter: MemberGenderFilter
+}): boolean => {
+  if (genderFilter === 'any') {
+    return true
+  }
+  if (genderFilter === 'unknown') {
+    return member.gender === undefined
+  }
+  return member.gender === genderFilter
+}
+
 export const doesMemberMatchStatus = ({
   member,
   statusFilter,

@@ -4,10 +4,19 @@ import { describe, expect, it, vi } from 'vitest'
 import { buildEvent, buildRegistrant } from '../../testing/eventFactory'
 import { buildMember } from '../../testing/memberFactory'
 import { MembersDirectory } from './MembersDirectory'
+import type { MemberJoinDatesState } from './useMemberJoinDates'
 import type {
   CommunityEventHistoryResource,
   CommunityEventHistoryState,
 } from '../eventHistory/useCommunityEventHistory'
+
+const NO_JOIN_DATES: MemberJoinDatesState = { status: 'ready', joinDates: new Map() }
+
+const createdSheet = () =>
+  vi.fn().mockResolvedValue({
+    spreadsheetId: 'export-1',
+    url: 'https://docs.google.com/spreadsheets/d/export-1/edit',
+  })
 
 const dana = buildMember({
   rowNumber: 2,
@@ -68,11 +77,15 @@ const HISTORY_READ: CommunityEventHistoryState = {
 const renderDirectory = (
   onSaveMember = vi.fn().mockResolvedValue(undefined),
   eventHistory = eventHistoryIn(IDLE_HISTORY),
+  joinDates: MemberJoinDatesState = NO_JOIN_DATES,
+  onExportToSheet = createdSheet(),
 ) => {
   render(
     <MembersDirectory
       eventHistory={eventHistory}
+      joinDates={joinDates}
       members={everyone}
+      onExportToSheet={onExportToSheet}
       onSaveMember={onSaveMember}
       renderEventHistory={(member) => <p>History of {member.name}</p>}
     />,
@@ -345,7 +358,9 @@ describe('MembersDirectory, opened from the Overview with an events band', () =>
       <MembersDirectory
         eventHistory={eventHistory}
         initialEventCountFilter="none"
+        joinDates={NO_JOIN_DATES}
         members={everyone}
+        onExportToSheet={createdSheet()}
         onSaveMember={vi.fn().mockResolvedValue(undefined)}
         renderEventHistory={() => null}
       />,
@@ -357,5 +372,156 @@ describe('MembersDirectory, opened from the Overview with an events band', () =>
       'true',
     )
     expect(listedNames()).toEqual(['Roni Halperin'])
+  })
+})
+
+const genderCells = () => within(screen.getByRole('group', { name: 'Gender' }))
+
+const sortCells = () => within(screen.getByRole('group', { name: 'Sort by' }))
+
+/* Tomer joined first, then Dana; nobody can date Roni. */
+const JOINED: MemberJoinDatesState = {
+  status: 'ready',
+  joinDates: new Map([
+    [dana.rowNumber, new Date(2025, 2, 8)],
+    [tomer.rowNumber, new Date(2024, 0, 15)],
+  ]),
+}
+
+describe('MembersDirectory, by gender', () => {
+  it('should show only the women, and count each answer among the members on screen', async () => {
+    renderDirectory()
+
+    expect(genderCells().getByRole('button', { name: 'Women 1' })).toBeInTheDocument()
+    expect(genderCells().getByRole('button', { name: 'Men 1' })).toBeInTheDocument()
+    expect(genderCells().getByRole('button', { name: 'Gender not recorded 1' })).toBeInTheDocument()
+
+    await userEvent.click(genderCells().getByRole('button', { name: /^Women/ }))
+
+    expect(listedNames()).toEqual(['Dana Sorkin'])
+  })
+
+  it('should list the members with no gender recorded on their own', async () => {
+    renderDirectory()
+
+    await userEvent.click(genderCells().getByRole('button', { name: /^Gender not recorded/ }))
+
+    expect(listedNames()).toEqual(['Roni Halperin'])
+  })
+})
+
+describe('MembersDirectory, sorted by date joined', () => {
+  it('should put the newest first, with the members nobody can date last, and say each date', async () => {
+    renderDirectory(undefined, undefined, JOINED)
+
+    await userEvent.click(sortCells().getByRole('button', { name: 'Newest members first' }))
+
+    expect(listedNames()).toEqual(['Dana Sorkin', 'Tomer Reznik', 'Roni Halperin'])
+    expect(screen.getByText('Joined 8 Mar 2025')).toBeInTheDocument()
+    expect(screen.getByText('Join date unknown')).toBeInTheDocument()
+  })
+
+  it('should put the longest-standing first and still keep the undated last', async () => {
+    renderDirectory(undefined, undefined, JOINED)
+
+    await userEvent.click(sortCells().getByRole('button', { name: 'Longest-standing members first' }))
+
+    expect(listedNames()).toEqual(['Tomer Reznik', 'Dana Sorkin', 'Roni Halperin'])
+  })
+
+  it('should not show join dates on the rows in name order', () => {
+    renderDirectory(undefined, undefined, JOINED)
+
+    expect(screen.queryByText(/^Joined /)).not.toBeInTheDocument()
+  })
+
+  it('should say it is still reading the dates rather than show a wrong order', async () => {
+    renderDirectory(undefined, undefined, { status: 'loading' })
+
+    await userEvent.click(sortCells().getByRole('button', { name: 'Newest members first' }))
+
+    expect(screen.getByRole('status')).toHaveTextContent(/reading when everybody joined/i)
+    expect(listedNames()).toEqual(['Dana Sorkin', 'Tomer Reznik', 'Roni Halperin'])
+  })
+})
+
+describe('MembersDirectory, exporting to Google Sheets', () => {
+  it('should make a sheet of exactly the members on screen, in their order, and link to it', async () => {
+    const onExportToSheet = createdSheet()
+    renderDirectory(undefined, undefined, JOINED, onExportToSheet)
+    await userEvent.click(sortCells().getByRole('button', { name: 'Newest members first' }))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Export 3 members to Google Sheets' }))
+
+    const [[{ title, rows }]] = onExportToSheet.mock.calls as [
+      [{ title: string; rows: readonly (readonly string[])[] }],
+    ]
+    expect(title).toMatch(/^PrideTech members · Active · Newest first · \d{1,2} \w{3} \d{4}$/)
+    expect(rows[0]).toEqual([
+      'Name',
+      'Email',
+      'Other emails',
+      'Phone',
+      'Company',
+      'Title',
+      'City',
+      'LinkedIn',
+      'Gender',
+      'Interests',
+      'Shirt size',
+      'Status',
+      'Removal reason',
+      'Informed for membership',
+      'Joined',
+      'Approved at',
+      'Notes',
+    ])
+    expect(rows.slice(1).map((row) => [row[0], row[1], row[8], row[14]])).toEqual([
+      ['Dana Sorkin', 'dana.sorkin@example.com', 'F', '2025-03-08'],
+      ['Tomer Reznik', 'tomer.reznik@example.com', 'M', '2024-01-15'],
+      ['Roni Halperin', 'roni@example.com', '', ''],
+    ])
+    const link = await screen.findByRole('link', { name: title })
+    expect(link).toHaveAttribute('href', 'https://docs.google.com/spreadsheets/d/export-1/edit')
+    expect(link).toHaveAttribute('target', '_blank')
+  })
+
+  it('should name the filters in the sheet title', async () => {
+    const onExportToSheet = createdSheet()
+    renderDirectory(undefined, undefined, JOINED, onExportToSheet)
+    await userEvent.click(genderCells().getByRole('button', { name: /^Women/ }))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Export 1 member to Google Sheets' }))
+
+    const [[{ title }]] = onExportToSheet.mock.calls as [[{ title: string }]]
+    expect(title).toMatch(/^PrideTech members · Active · Women · /)
+  })
+
+  it('should wait for the join dates before exporting', () => {
+    renderDirectory(undefined, undefined, { status: 'loading' })
+
+    expect(screen.getByRole('button', { name: /export to google sheets/i })).toBeDisabled()
+  })
+
+  it('should export without join dates when they could not be read', async () => {
+    const onExportToSheet = createdSheet()
+    renderDirectory(undefined, undefined, { status: 'failed', message: 'No Leads tab.' }, onExportToSheet)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Export 3 members to Google Sheets' }))
+
+    expect(onExportToSheet).toHaveBeenCalled()
+  })
+
+  it('should say why when Google refused to make the sheet', async () => {
+    renderDirectory(
+      undefined,
+      undefined,
+      JOINED,
+      vi.fn().mockRejectedValue(new Error('Google refused: quota exceeded.')),
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Export 3 members to Google Sheets' }))
+
+    expect(await screen.findByText('Google refused: quota exceeded.')).toBeInTheDocument()
   })
 })

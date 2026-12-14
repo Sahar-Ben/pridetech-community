@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import type { CellWrite, SheetsClient, ValueInputOption } from '../sheets/sheetsClient'
+import type { CellWrite, CreatedSpreadsheet, SheetsClient, ValueInputOption } from '../sheets/sheetsClient'
 
 const LETTER_A = 'A'.charCodeAt(0)
 const ALPHABET_LENGTH = 26
@@ -19,9 +19,18 @@ export type SheetWrite = {
   valueInputOption: ValueInputOption
 }
 
+/* A spreadsheet the app made through this fake, kept apart from the tabs of the
+   one it reads: an export never changes the Dashboard. */
+export type CreatedFakeSpreadsheet = {
+  title: string
+  sheetTitle: string
+  rows: readonly (readonly string[])[]
+}
+
 export type FakeSheet = {
   client: SheetsClient
   writes: readonly SheetWrite[]
+  createdSpreadsheets: readonly CreatedFakeSpreadsheet[]
   tabNames: () => readonly string[]
   rowsOf: (tabName: string) => readonly (readonly string[])[]
   replaceRows: (options: { tabName: string; rows: readonly (readonly string[])[] }) => void
@@ -149,6 +158,7 @@ export const createFakeSheet = ({
     Object.entries(tabs).map(([tabName, rows]) => [tabName, rows.map((row) => [...row])]),
   )
   const writes: SheetWrite[] = []
+  const createdSpreadsheets: CreatedFakeSpreadsheet[] = []
 
   const rowsOf = (tabName: string): readonly (readonly string[])[] => tabRows.get(tabName) ?? []
 
@@ -255,6 +265,25 @@ export const createFakeSheet = ({
 
     readTabNames: vi.fn(async () => await Promise.resolve([...tabRows.keys()])),
 
+    createSpreadsheet: vi.fn(
+      async ({
+        title,
+        sheetTitle,
+        rows,
+      }: {
+        title: string
+        sheetTitle: string
+        rows: readonly (readonly string[])[]
+      }): Promise<CreatedSpreadsheet> => {
+        createdSpreadsheets.push({ title, sheetTitle, rows: rows.map((row) => [...row]) })
+        const spreadsheetId = `created-${createdSpreadsheets.length}`
+        return await Promise.resolve({
+          spreadsheetId,
+          url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+        })
+      },
+    ),
+
     /* A tab added here starts with no rows at all, which is the state the real
        `addSheet` leaves behind and the state the header write then fills. */
     addTabs: vi.fn(async ({ tabNames }: { tabNames: readonly string[] }) => {
@@ -281,5 +310,12 @@ export const createFakeSheet = ({
     )
   }
 
-  return { client, writes, tabNames: () => [...tabRows.keys()], rowsOf, replaceRows }
+  return {
+    client,
+    writes,
+    createdSpreadsheets,
+    tabNames: () => [...tabRows.keys()],
+    rowsOf,
+    replaceRows,
+  }
 }

@@ -14,6 +14,12 @@ export type CellWrite = {
   value: string
 }
 
+/* A spreadsheet this app has just made, as Google names it back. */
+export type CreatedSpreadsheet = {
+  spreadsheetId: string
+  url: string
+}
+
 export type SheetsClient = {
   spreadsheetId: string
   readRange: (options: { range: string }) => Promise<string[][]>
@@ -40,6 +46,14 @@ export type SheetsClient = {
   }) => Promise<void>
   readTabNames: () => Promise<readonly string[]>
   addTabs: (options: { tabNames: readonly string[] }) => Promise<void>
+  /* A new spreadsheet in the signed-in person's own Drive, filled with `rows`
+     (the first is the header), rather than a change to the one this client
+     reads. */
+  createSpreadsheet: (options: {
+    title: string
+    sheetTitle: string
+    rows: readonly (readonly string[])[]
+  }) => Promise<CreatedSpreadsheet>
 }
 
 export type CreateSheetsClient = (options: {
@@ -105,19 +119,24 @@ export const createSheetsClient = ({
   retryDelaysMs?: readonly number[]
   sleep?: (milliseconds: number) => Promise<void>
 }): SheetsClient => {
+  /* `path` is under this client's spreadsheet unless `isOutsideSpreadsheet`,
+     which only creating a new spreadsheet needs. */
   const request = async ({
     range,
     path,
     method,
     body,
+    isOutsideSpreadsheet = false,
   }: {
     range: string
     path: string
     method: string
     body?: unknown
+    isOutsideSpreadsheet?: boolean
   }): Promise<unknown> => {
+    const base = isOutsideSpreadsheet ? SHEETS_API_BASE : `${SHEETS_API_BASE}/${spreadsheetId}`
     const send = async (): Promise<Response> =>
-      await fetchImpl(`${SHEETS_API_BASE}/${spreadsheetId}${path}`, {
+      await fetchImpl(`${base}${path}`, {
         method,
         headers: {
           Authorization: `Bearer ${getAccessToken()}`,
@@ -229,6 +248,53 @@ export const createSheetsClient = ({
           requests: tabNames.map((title) => ({ addSheet: { properties: { title } } })),
         },
       })
+    },
+
+    /* One request makes the file and fills it, so a failure never leaves an
+       empty spreadsheet behind in somebody's Drive. Every cell goes in as a
+       string, the way it reads in the app: a phone number keeps its leading
+       zero and nothing typed by a member becomes a formula. The header row is
+       bold and frozen. `drive.file`, the only scope this app holds, allows it:
+       a file the app made is one it may write. */
+    createSpreadsheet: async ({ title, sheetTitle, rows }) => {
+      const toCell = (value: string, isHeader: boolean) => ({
+        ...(value === '' ? {} : { userEnteredValue: { stringValue: value } }),
+        ...(isHeader ? { userEnteredFormat: { textFormat: { bold: true } } } : {}),
+      })
+      const body = await request({
+        range: `a new spreadsheet named ${title}`,
+        method: 'POST',
+        path: '',
+        isOutsideSpreadsheet: true,
+        body: {
+          properties: { title },
+          sheets: [
+            {
+              properties: { title: sheetTitle, gridProperties: { frozenRowCount: 1 } },
+              data: [
+                {
+                  startRow: 0,
+                  startColumn: 0,
+                  rowData: rows.map((row, index) => ({
+                    values: row.map((value) => toCell(value, index === 0)),
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      })
+      const { spreadsheetId: createdId, spreadsheetUrl } = body as {
+        spreadsheetId?: string
+        spreadsheetUrl?: string
+      }
+      if (createdId === undefined) {
+        throw new Error('Google made no spreadsheet and gave no reason.')
+      }
+      return {
+        spreadsheetId: createdId,
+        url: spreadsheetUrl ?? `https://docs.google.com/spreadsheets/d/${createdId}/edit`,
+      }
     },
   }
 }

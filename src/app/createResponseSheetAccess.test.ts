@@ -14,6 +14,7 @@ const createClient: CreateSheetsClient = ({ spreadsheetId }) => ({
   updateCells: vi.fn(),
   readTabNames: vi.fn(async () => await Promise.resolve(['Form Responses 1', 'Sheet2'])),
   addTabs: vi.fn(),
+  createSpreadsheet: vi.fn(),
 })
 
 const buildAccess = (pickSpreadsheet: PickSpreadsheet) =>

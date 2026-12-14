@@ -14,6 +14,7 @@ const fakeClient = (rowsFor: (range: string) => string[][] = () => [['a']]) => {
     updateCells: vi.fn(async () => await Promise.resolve()),
     readTabNames: vi.fn(async () => await Promise.resolve(['Members'])),
     addTabs: vi.fn(async () => await Promise.resolve()),
+    createSpreadsheet: vi.fn(),
   }
   return { client, readRange }
 }

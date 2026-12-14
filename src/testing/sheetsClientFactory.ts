@@ -131,4 +131,5 @@ export const createFakeSheetsClient = ({
   updateCells: vi.fn().mockRejectedValue(new Error('this fake client is for reads only')),
   readTabNames: vi.fn().mockResolvedValue([...tabNames]),
   addTabs: vi.fn().mockRejectedValue(new Error('this fake client is for reads only')),
+  createSpreadsheet: vi.fn().mockRejectedValue(new Error('this fake client is for reads only')),
 })

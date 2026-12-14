@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
-import { goTo, openWorkspace } from './support'
+import { NEWEST_MEMBER_NAME } from './harness/memberSortCases'
+import { goTo, isPhone, openWorkspace } from './support'
 
 test.beforeEach(async ({ page }) => {
   await openWorkspace(page)
@@ -132,5 +133,53 @@ test.describe('filtering by how many events someone has been to', () => {
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
       expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
     }
+  })
+})
+
+test.describe('gender, date joined and export', () => {
+  const genders = (page: import('@playwright/test').Page) => page.getByRole('group', { name: 'Gender' })
+
+  test('the gender filter narrows the list to the chosen answer', async ({ page }) => {
+    const before = await rowCount(page)
+
+    await genders(page).getByRole('button', { name: /^Women/ }).click()
+
+    await expect(genders(page).getByRole('button', { name: /^Women/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(() => rowCount(page)).toBeLessThan(before)
+    await expect(page.getByRole('table', { name: 'Members' })).toContainText(NEWEST_MEMBER_NAME)
+  })
+
+  test('sorting by newest puts the latest joiner first and says when everybody joined', async ({ page }) => {
+    await page
+      .getByRole('group', { name: 'Sort by' })
+      .getByRole('button', { name: 'Newest members first' })
+      .click()
+
+    const firstRow = page.getByRole('table', { name: 'Members' }).locator('tbody tr').first()
+    await expect(firstRow).toContainText(NEWEST_MEMBER_NAME)
+    await expect(firstRow).toContainText('Joined 30 Nov 2026')
+  })
+
+  test('the filter and sort controls are big enough for a thumb', async ({ page }) => {
+    test.skip(!isPhone(page), 'touch target sizes are a phone concern')
+
+    for (const name of ['Gender', 'Sort by']) {
+      for (const cell of await page.getByRole('group', { name }).getByRole('button').all()) {
+        const box = await cell.boundingBox()
+        expect(box?.height ?? 0, (await cell.textContent()) ?? '').toBeGreaterThanOrEqual(44)
+      }
+    }
+  })
+
+  test('exporting makes a new Google Sheet of the members on screen and links to it', async ({ page }) => {
+    await genders(page).getByRole('button', { name: /^Women/ }).click()
+    const exportButton = page.getByRole('button', { name: /^Export \d+ members? to Google Sheets$/ })
+
+    await exportButton.click()
+
+    const link = page.getByRole('link', { name: /^PrideTech members · Active · Women · / })
+    await expect(link).toBeVisible()
+    await expect(link).toHaveAttribute('href', /^https:\/\/docs\.google\.com\/spreadsheets\/d\//)
+    await expect(link).toHaveAttribute('target', '_blank')
   })
 })
